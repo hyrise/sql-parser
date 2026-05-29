@@ -84,10 +84,9 @@
 !SELECT * FROM foo INNER JOIN bar USING (a AS b);
 !SELECT * FROM foo INNER JOIN bar USING (1);
 # INSERT, EXECUTE, and HINTS only allow specific expressions.
-!INSERT INTO foo VALUES (?);
+# '?', '$N' and ':name' placeholders are accepted in INSERT VALUES and EXECUTE.
 !INSERT INTO foo VALUES (CAST(column_a AS INT));
 !INSERT INTO foo VALUES (AVG(another_column));
-!EXECUTE statement_a(?);
 !EXECUTE statement_a(CAST(column_a AS INT));
 !EXECUTE statement_a(AVG(another_column));
 !SELECT * FROM foo WITH HINT (?);
@@ -110,3 +109,6 @@
 !COPY students FROM 'file_path' WITH (NULL '', QUOTE '"', DELIMITER '|', DELIMITER '/');
 !COPY students FROM 'file_path' WITH (QUOTE '"', NULL '', DELIMITER '/', QUOTE '_',);
 !COPY students FROM 'file_path' WITH (FORMAT CSV, QUOTE '"', DELIMINIMITER '|');
+# Placeholders: rejected $0, lone $
+!SELECT * FROM t WHERE a = $0;
+!SELECT * FROM t WHERE a = $;

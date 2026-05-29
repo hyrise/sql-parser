@@ -36,6 +36,21 @@
 
 // Specify code that is included in the generated .h and .c files
 // clang-format off
+
+// Bison 3.x emits `int yynerrs = 0;` in yyparse() and only ever
+// increments it (`++yynerrs`), never reading the value. GCC's
+// -Wunused-but-set-variable (enabled by -Wall on g++ 10+) considers
+// increment-only as "set but not used" and fires on the declaration.
+// Silence it locally so downstream consumers can build with -Wall
+// without per-file -Wno-* flags. %code top injects at the very top
+// of the generated .cpp (not the .h), so the suppression scope is
+// exactly bison_parser.cpp.
+%code top {
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#endif
+}
+
 %code requires {
 // %code requires block
 
@@ -204,6 +219,23 @@
   free($$->second);
   delete ($$);
 } <csv_option_t>
+%destructor {
+  // ColumnConstraints owns heap-allocated members (constraints, references).
+  // The happy path transfers those pointers into a ColumnDefinition and then
+  // deletes the wrapper; bison only reaches this destructor on parse error,
+  // when the inner pointers are still owned by the wrapper and must be
+  // released here to avoid leaks.
+  if ($$) {
+    delete $$->constraints;
+    if ($$->references) {
+      for (auto ptr : *($$->references)) {
+        delete ptr;
+      }
+    }
+    delete $$->references;
+  }
+  delete ($$);
+} <column_constraints_t>
 %destructor { delete ($$); } <*>
 
 
@@ -213,6 +245,8 @@
 %token <sval> IDENTIFIER STRING
 %token <fval> FLOATVAL
 %token <ival> INTVAL
+%token <ival> DOLLAR_PARAM
+%token <sval> NAMED_PARAM
 
 /* SQL Keywords */
 %token DEALLOCATE PARAMETERS INTERSECT TEMPORARY TIMESTAMP
@@ -350,9 +384,10 @@ input : statement_list opt_semicolon {
   for (void* param : yyloc.param_list) {
     if (param) {
       Expr* expr = (Expr*)param;
-      expr->ival = param_id;
+      if (expr->type == kExprParameter) {
+        expr->ival = param_id++;
+      }
       result->addParameter(expr);
-      ++param_id;
     }
   }
     delete $1;
@@ -1092,14 +1127,7 @@ casted_extended_literal : extended_literal | CAST '(' extended_literal AS column
   $$ = Expr::makeCast($3, $5);
 };
 
-extended_literal : literal {
-  if ($1->type == ExprType::kExprParameter) {
-    delete $1;
-    yyerror(&yyloc, result, scanner, "Parameter ? is not a valid literal.");
-    YYERROR;
-  }
-  $$ = $1;
-}
+extended_literal : literal { $$ = $1; }
 | '-' num_literal { $$ = Expr::makeOpUnary(kOpUnaryMinus, $2); };
 | '-' interval_literal { $$ = Expr::makeOpUnary(kOpUnaryMinus, $2); };
 
@@ -1172,8 +1200,12 @@ comp_expr : operand '=' operand { $$ = Expr::makeOpBinary($1, kOpEquals, $3); }
 // reduce conflicts when splitting them.
 function_expr : IDENTIFIER '(' ')' opt_window { $$ = Expr::makeFunctionRef($1, new std::vector<Expr*>(), false, $4); }
 | IDENTIFIER '(' opt_distinct expr_list ')' opt_window { $$ = Expr::makeFunctionRef($1, $4, $3, $6); }
-| IDENTIFIER '.' IDENTIFIER '(' ')' opt_window { $$ = Expr::makeFunctionRef($3, $1, new std::vector<Expr*>(), false, $6); }
-| IDENTIFIER '.' IDENTIFIER '(' opt_distinct expr_list ')' opt_window { $$ = Expr::makeFunctionRef($3, $1, $6, $5, $8); };
+| IDENTIFIER '.' IDENTIFIER '(' ')' opt_window {
+  $$ = Expr::makeFunctionRef($3, $1, new std::vector<Expr*>(), false, $6);
+}
+| IDENTIFIER '.' IDENTIFIER '(' opt_distinct expr_list ')' opt_window {
+  $$ = Expr::makeFunctionRef($3, $1, $6, $5, $8);
+};
 
 // Window function expressions, based on https://www.postgresql.org/docs/15/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS
 // We do not support named windows, collations and exclusions (for simplicity) and filters (not part of the SQL standard).
@@ -1304,7 +1336,24 @@ interval_literal : INTVAL duration_field { $$ = Expr::makeIntervalLiteral($1, $2
 
 param_expr : '?' {
   $$ = Expr::makeParameter(yylloc.total_column);
-  $$->ival2 = yyloc.param_list.size();
+  $$->ival2 = yylloc.total_column - 1;  // source column (0-based) of the '?' token
+  yyloc.param_list.push_back($$);
+}
+| DOLLAR_PARAM {
+  if ($1 < 1) {
+    yyerror(&yyloc, result, scanner, "$0 is not a valid positional parameter.");
+    YYERROR;
+  }
+  $$ = Expr::makeDollarParameter($1);
+  // length of $N token: 1 for '$' + digit count of N
+  int64_t dollarLen = 1;
+  for (int64_t v = $1; v > 0; v /= 10) ++dollarLen;
+  $$->ival2 = yylloc.total_column - dollarLen;
+  yyloc.param_list.push_back($$);
+}
+| NAMED_PARAM {
+  $$ = Expr::makeNamedParameter($1);
+  $$->ival2 = yylloc.total_column - 1 - (int64_t)strlen($1);
   yyloc.param_list.push_back($$);
 };
 
