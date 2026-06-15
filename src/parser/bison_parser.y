@@ -255,7 +255,7 @@
 %type <drop_stmt>              drop_statement
 %type <alter_stmt>             alter_statement
 %type <show_stmt>              show_statement
-%type <table_name>             table_name
+%type <table_name>             table_name qualified_name
 %type <sval>                   opt_index_name
 %type <sval>                   file_path prepare_target_query
 %type <frame_description>      opt_frame_clause
@@ -1230,8 +1230,13 @@ between_expr : operand BETWEEN operand AND operand { $$ = Expr::makeBetween($1, 
 
 column_name : IDENTIFIER { $$ = Expr::makeColumnRef($1); }
 | IDENTIFIER '.' IDENTIFIER { $$ = Expr::makeColumnRef($1, $3); }
+| qualified_name '.' IDENTIFIER { $$ = Expr::makeColumnRef($1.schema, $1.name, $3); }
 | '*' { $$ = Expr::makeStar(); }
-| IDENTIFIER '.' '*' { $$ = Expr::makeStar($1); };
+| IDENTIFIER '.' '*' { $$ = Expr::makeStar($1); }
+| qualified_name '.' '*' {
+  $$ = Expr::makeStar($1.name);
+  $$->schema = $1.schema;
+};
 
 literal : string_literal | bool_literal | num_literal | null_literal | date_literal | interval_literal | param_expr;
 
@@ -1354,7 +1359,9 @@ table_name : IDENTIFIER {
   $$.schema = nullptr;
   $$.name = $1;
 }
-| IDENTIFIER '.' IDENTIFIER {
+| qualified_name;
+
+qualified_name : IDENTIFIER '.' IDENTIFIER {
   $$.schema = $1;
   $$.name = $3;
 };
