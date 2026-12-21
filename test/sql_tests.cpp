@@ -416,6 +416,25 @@ TEST(DropTableIfExistsStatementTest) {
   ASSERT_STREQ(stmt->name, "students");
 }
 
+TEST(StatementListOwnershipTest) {
+  SQLParserResult result;
+  SQLParser::parse("SELECT 1; SELECT 2; SELECT FROM", &result);
+  ASSERT_FALSE(result.isValid());
+  ASSERT_EQ(0, result.size());
+
+  result.reset();
+  SQLParser::parse("SELECT 1; SHOW TABLES;", &result);
+  ASSERT(result.isValid());
+  auto statements = result.releaseStatements();
+  result.reset();
+  ASSERT_EQ(2, statements.size());
+  ASSERT_EQ(kStmtSelect, statements[0]->type());
+  ASSERT_EQ(kStmtShow, statements[1]->type());
+  for (auto* stmt : statements) {
+    delete stmt;
+  }
+}
+
 TEST(ReleaseStatementTest) {
   TEST_PARSE_SINGLE_SQL("SELECT * FROM students;", kStmtSelect, SelectStatement, result, stmt);
 
