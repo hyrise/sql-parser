@@ -50,7 +50,7 @@ extern int hsql_debug;
 /* "%code requires" blocks.  */
 #line 39 "bison_parser.y" /* yacc.c:1909  */
 
-// %code requires block
+#include <memory>
 
 #include "../SQLParserResult.h"
 #include "../sql/statements.h"
@@ -323,7 +323,7 @@ union HSQL_STYPE
   std::vector<char*>* str_vec;
   std::vector<hsql::Expr*>* expr_vec;
   std::vector<hsql::OrderDescription*>* order_vec;
-  std::vector<hsql::SQLStatement*>* stmt_vec;
+  std::vector<std::unique_ptr<hsql::SQLStatement>>* stmt_vec;
   std::vector<hsql::TableElement*>* table_element_vec;
   std::vector<hsql::TableRef*>* table_vec;
   std::vector<hsql::UpdateClause*>* update_vec;

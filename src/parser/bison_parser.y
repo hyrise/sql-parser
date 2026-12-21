@@ -37,7 +37,7 @@
 // Specify code that is included in the generated .h and .c files
 // clang-format off
 %code requires {
-// %code requires block
+#include <memory>
 
 #include "../SQLParserResult.h"
 #include "../sql/statements.h"
@@ -156,7 +156,7 @@
   std::vector<char*>* str_vec;
   std::vector<hsql::Expr*>* expr_vec;
   std::vector<hsql::OrderDescription*>* order_vec;
-  std::vector<hsql::SQLStatement*>* stmt_vec;
+  std::vector<std::unique_ptr<hsql::SQLStatement>>* stmt_vec;
   std::vector<hsql::TableElement*>* table_element_vec;
   std::vector<hsql::TableRef*>* table_vec;
   std::vector<hsql::UpdateClause*>* update_vec;
@@ -199,7 +199,7 @@
     }
   }
   delete ($$);
-} <table_vec> <table_element_vec> <update_vec> <expr_vec> <order_vec> <stmt_vec>
+} <table_vec> <table_element_vec> <update_vec> <expr_vec> <order_vec>
 %destructor {
   free($$->second);
   delete ($$);
@@ -341,9 +341,9 @@
 
 // Defines our general input.
 input : statement_list opt_semicolon {
-  for (SQLStatement* stmt : *$1) {
-    // Transfers ownership of the statement.
-    result->addStatement(stmt);
+  for (auto& stmt : *$1) {
+    result->addStatement(stmt.get());
+    stmt.release();
   }
 
   unsigned param_id = 0;
@@ -362,13 +362,13 @@ input : statement_list opt_semicolon {
 statement_list : statement {
   $1->stringLength = yylloc.string_length;
   yylloc.string_length = 0;
-  $$ = new std::vector<SQLStatement*>();
-  $$->push_back($1);
+  $$ = new std::vector<std::unique_ptr<SQLStatement>>();
+  $$->emplace_back($1);
 }
 | statement_list ';' statement {
   $3->stringLength = yylloc.string_length;
   yylloc.string_length = 0;
-  $1->push_back($3);
+  $1->emplace_back($3);
   $$ = $1;
 };
 
